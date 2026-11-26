@@ -3818,6 +3818,8 @@ def api_create_sprint_jobs() -> Response:
                         pj["symbol"] = snapshot["symbol"]
                     if snapshot["token"] and pj.get("token") != snapshot["token"]:
                         pj["token"] = snapshot["token"]
+                    if snapshot.get("rewardToken") and pj.get("rewardToken") != snapshot["rewardToken"]:
+                        pj["rewardToken"] = snapshot["rewardToken"]
                     j["updatedAt"] = datetime.now(timezone.utc).isoformat()
             save_jobs(jobs)
     return jsonify({"jobs": created, "errors": errors})
@@ -4320,6 +4322,14 @@ def api_job_preview(job_id: str) -> Response:
     if not job:
         return jsonify({"error": "任务不存在"}), 404
     payload = job.get("payload") or {}
+    # 轮次子任务自身的 payload 可能没有奖励币种，从父任务继承
+    if not (payload.get("rewardToken") or "").strip() and payload.get("parentJobId"):
+        parent_job = next((j for j in jobs if j.get("id") == payload.get("parentJobId")), None)
+        parent_payload = (parent_job or {}).get("payload") or {}
+        parent_token = (parent_payload.get("rewardToken") or "").strip()
+        if parent_token:
+            payload = dict(payload)
+            payload["rewardToken"] = parent_token
 
     snapshots = job.get("snapshots") or []
     snapshot_ts = request.args.get("snapshot", "").strip()

@@ -968,11 +968,12 @@ function renderRewardPanel(data, rows, forceShow) {
     async function updateReward(forceApi) {
       const hasConfig = useTotal || rewardTiers.length > 0 || rewardAmount > 0;
       const hasValue = useTotal || (useTiers ? rewardTiers.some(t => parseFloat(t.amount) > 0) : rewardAmount > 0);
-      const hasReward = forceShow ? (rewardToken && hasConfig) : (rewardToken && hasValue);
+      const hasReward = forceShow ? (hasConfig || hasValue) : hasValue;
       if (!hasReward) { rewardPanel.style.display = "none"; return; }
+      const tokenLabel = rewardToken || "—";
       rewardPanel.style.display = "";
-      rewardPanelToken.textContent = rewardToken;
-      rewardTokenDisplay.textContent = rewardToken;
+      rewardPanelToken.textContent = tokenLabel;
+      rewardTokenDisplay.textContent = tokenLabel;
       rewardTiersTable.style.display = useTiers ? "" : "none";
       rewardTotalBody.style.display = useTotal ? "" : "none";
       if (useTiers) {
@@ -981,6 +982,7 @@ function renderRewardPanel(data, rows, forceShow) {
       if (useTotal) {
         computeTotalReward(null);
       }
+      const refreshPriceBtn = document.getElementById("refreshRewardBtn");
       let price;
       let fromApi = false;
       if (forceApi) {
@@ -988,6 +990,12 @@ function renderRewardPanel(data, rows, forceShow) {
       } else {
         price = rewardPriceUsd;
       }
+      if (!rewardToken) {
+        rewardPriceDisplay.textContent = "—";
+        if (refreshPriceBtn) refreshPriceBtn.style.display = "none";
+        return;
+      }
+      if (refreshPriceBtn) refreshPriceBtn.style.display = "";
       if (price == null) {
         rewardPriceDisplay.textContent = "加载中";
         const symbol = rewardToken + "USDT";
@@ -1019,7 +1027,7 @@ function renderRewardPanel(data, rows, forceShow) {
     }
 
     document.getElementById("refreshRewardBtn").addEventListener("click", () => updateReward(true));
-    if (rewardToken && (useTotal || (useTiers ? rewardTiers.some(t => parseFloat(t.amount) > 0) : rewardAmount > 0))) updateReward(false);
+    if (useTotal || (useTiers ? rewardTiers.some(t => parseFloat(t.amount) > 0) : rewardAmount > 0)) updateReward(false);
 }
 
 function initPrizeBoard(jobId) {
