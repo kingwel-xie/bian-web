@@ -3843,6 +3843,28 @@ def api_job_snapshots(job_id: str) -> Response:
     return jsonify({"snapshots": enriched})
 
 
+def _purge_snapshot(job: dict, removed: dict) -> list[str]:
+    """删除单个快照关联文件，并清理引用该快照的 result。"""
+    deleted_files: list[str] = []
+    for key in ("json", "csv", "discovery"):
+        fp = removed.get(key)
+        if fp:
+            try:
+                Path(str(fp)).unlink(missing_ok=True)
+                deleted_files.append(str(fp))
+            except OSError:
+                pass
+
+    removed_json = removed.get("json")
+    if removed_json:
+        result = job.get("result")
+        if isinstance(result, list):
+            job["result"] = [r for r in result if r.get("json") != removed_json]
+        elif isinstance(result, dict) and result.get("json") == removed_json:
+            job.pop("result", None)
+    return deleted_files
+
+
 @app.delete("/api/jobs/<job_id>/snapshots/<snapshot_timestamp>")
 def api_delete_snapshot(job_id: str, snapshot_timestamp: str) -> Response:
     with state_lock:
@@ -3863,30 +3885,45 @@ def api_delete_snapshot(job_id: str, snapshot_timestamp: str) -> Response:
             return jsonify({"error": "快照不存在"}), 404
 
         removed = snapshots.pop(idx)
-        deleted_files: list[str] = []
-        for key in ("json", "csv", "discovery"):
-            fp = removed.get(key)
-            if fp:
-                try:
-                    Path(str(fp)).unlink(missing_ok=True)
-                    deleted_files.append(str(fp))
-                except OSError:
-                    pass
-
-        # clear result if it references a deleted file
-        removed_json = removed.get("json")
-        if removed_json:
-            result = job.get("result")
-            if isinstance(result, list):
-                job["result"] = [r for r in result if r.get("json") != removed_json]
-            elif isinstance(result, dict) and result.get("json") == removed_json:
-                job.pop("result", None)
+        deleted_files = _purge_snapshot(job, removed)
 
         job["snapshots"] = snapshots
         job["updatedAt"] = datetime.now(timezone.utc).isoformat()
         save_jobs(jobs)
 
     return jsonify({"success": True, "deleted": deleted_files})
+
+
+@app.post("/api/jobs/<job_id>/snapshots/batch-delete")
+def api_delete_snapshots(job_id: str) -> Response:
+    body = request.get_json(force=True) or {}
+    timestamps = {str(t) for t in (body.get("timestamps") or []) if str(t)}
+    if not timestamps:
+        return jsonify({"error": "未选择快照"}), 400
+
+    with state_lock:
+        jobs = load_jobs()
+        job = next((j for j in jobs if j.get("id") == job_id), None)
+        if not job:
+            return jsonify({"error": "任务不存在"}), 404
+
+        snapshots = job.get("snapshots") or []
+        removed = [s for s in snapshots if s.get("timestamp") in timestamps]
+        if not removed:
+            return jsonify({"error": "快照不存在"}), 404
+
+        deleted_files: list[str] = []
+        for snap in removed:
+            deleted_files.extend(_purge_snapshot(job, snap))
+        job["snapshots"] = [s for s in snapshots if s.get("timestamp") not in timestamps]
+        job["updatedAt"] = datetime.now(timezone.utc).isoformat()
+        save_jobs(jobs)
+
+    return jsonify({
+        "success": True,
+        "deletedCount": len(removed),
+        "deleted": deleted_files,
+    })
 
 
 @app.post("/api/jobs/<job_id>/kill")
