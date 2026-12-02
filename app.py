@@ -56,6 +56,7 @@ LIVE_KLINE_INTERVAL = "1m"
 DEFAULT_PROXY_PORTS = (7897, 7890, 7891, 10809, 1080, 8011)
 SCRAPE_TOP_DEFAULTS: dict[str, int] = {"um": 400, "spot": 1000, "saving": 1500, "sprint": 100}
 SCRAPE_PAGE_SIZE = 100
+LEADERBOARD_TYPES = ("USER", "USER_PARTICIPATION_GROUP", "USER_IN_PARTICIPATION_GROUP")
 
 _running_processes: dict[str, subprocess.Popen] = {}
 _rp_lock = threading.Lock()
@@ -194,8 +195,16 @@ def normalize_scrape_market(raw_market: Any) -> str:
 
 
 
+def normalize_leaderboard_type(raw: Any) -> str:
+    value = str(raw or "USER").strip().upper()
+    if value not in LEADERBOARD_TYPES:
+        raise ScriptError("leaderboardType 只能是 USER、USER_PARTICIPATION_GROUP 或 USER_IN_PARTICIPATION_GROUP。")
+    return value
+
+
 def normalize_scrape_payload(payload: dict[str, Any]) -> dict[str, Any]:
     market = normalize_scrape_market(payload.get("market"))
+    leaderboard_type = normalize_leaderboard_type(payload.get("leaderboardType"))
     token, symbols = normalize_scrape_symbols(payload.get("symbol"))
     url = str(payload.get("url") or "").strip()
     resource_id = str(payload.get("resourceId") or "").strip()
@@ -222,6 +231,7 @@ def normalize_scrape_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "resourceId": resource_id,
         "top": top,
         "pageSize": SCRAPE_PAGE_SIZE,
+        "leaderboardType": leaderboard_type,
     }
 
 
@@ -865,6 +875,8 @@ def scrape_command(payload: dict[str, Any]) -> list[str]:
         "--no-browser",
         "--resource-id",
         f"{normalized['name']}={normalized['resourceId']}",
+        "--leaderboard-type",
+        normalized["leaderboardType"],
         "--no-charts",
     ]
     if normalized.get("proxy"):
@@ -1390,6 +1402,7 @@ def run_job(job_id: str, payload: dict[str, Any]) -> None:
 def create_job(payload: dict[str, Any], source: str = "manual", *, queue: bool = True) -> dict[str, Any]:
     """Create a scrape job. queue=False parks a brand-new job in 'waiting'
     (picked up by the daily scheduler instead of scraping immediately)."""
+    raw_payload = dict(payload)
     if payload.get("mode") == "workflow":
         if not payload.get("url"):
             raise ScriptError("缺少 url。")
@@ -1431,6 +1444,10 @@ def create_job(payload: dict[str, Any], source: str = "manual", *, queue: bool =
                 job = existing
                 if existing.get("payload", {}).get("top") is not None:
                     payload["top"] = existing["payload"]["top"]
+                if "leaderboardType" not in raw_payload:
+                    existing_type = (existing.get("payload") or {}).get("leaderboardType")
+                    if existing_type:
+                        payload["leaderboardType"] = existing_type
         else:
             market = str(payload.get("market") or "").upper()
             token = str(payload.get("token") or (payload.get("symbol") or [None])[0] or "").upper()
@@ -2839,6 +2856,7 @@ def _job_summary(job: dict) -> dict:
             "rewardAmount": payload.get("rewardAmount"),
             "rewardTiers": payload.get("rewardTiers"),
             "rewardMode": payload.get("rewardMode"),
+            "leaderboardType": payload.get("leaderboardType", "USER"),
             "totalReward": payload.get("totalReward"),
             "eligibleUsers": payload.get("eligibleUsers"),
             "lastTierCap": payload.get("lastTierCap"),
@@ -3576,6 +3594,12 @@ def api_update_job_params(job_id: str) -> Response:
             return jsonify({"error": f"symbol '{s}' 格式无效"}), 400
     if not symbols:
         return jsonify({"error": "缺少 symbol"}), 400
+    leaderboard_type = None
+    if "leaderboardType" in body:
+        try:
+            leaderboard_type = normalize_leaderboard_type(body.get("leaderboardType"))
+        except ScriptError as exc:
+            return jsonify({"error": str(exc)}), 400
 
     with state_lock:
         jobs = load_jobs()
@@ -3585,6 +3609,8 @@ def api_update_job_params(job_id: str) -> Response:
                 p["market"] = market
                 p["token"] = token
                 p["symbol"] = symbols
+                if leaderboard_type:
+                    p["leaderboardType"] = leaderboard_type
                 name = str(body.get("name") or "").strip()
                 job["name"] = name if name else f"{market.upper()} {token}"
                 reward_token = str(body.get("rewardToken") or "").strip().upper()
@@ -5972,6 +5998,7 @@ def api_job_params(job_id: str) -> Response:
                 "rewardToken": payload.get("rewardToken", ""),
                 "rewardTiers": payload.get("rewardTiers", []),
                 "rewardMode": payload.get("rewardMode", ""),
+                "leaderboardType": payload.get("leaderboardType", "USER"),
                 "activityEnd": payload.get("activityEnd", ""),
             })
     return jsonify({"error": "任务不存在"}), 404

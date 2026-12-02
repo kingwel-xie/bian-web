@@ -344,6 +344,9 @@ function openEditModal(job) {
   }
   document.getElementById("editMarket").value = (p.market || "um").toLowerCase();
   const symVal = Array.isArray(p.symbol) ? p.symbol[0] : (p.symbol || "");
+  const lbtEl = document.getElementById("editLeaderboardType");
+  const lbt = String(p.leaderboardType || "USER").toUpperCase();
+  lbtEl.value = [...lbtEl.options].some((o) => o.value === lbt) ? lbt : "USER";
   document.getElementById("editToken").value = (p.token || symVal.replace(/USDT$/i, "") || "").toUpperCase();
   document.getElementById("editSymbol").value = (Array.isArray(p.symbol) ? p.symbol.join(", ") : p.symbol || "").toUpperCase();
   document.getElementById("editName").value = job.name || p.name || "";
@@ -735,7 +738,8 @@ document.getElementById("editSaveBtn").addEventListener("click", async () => {
   if (!token || !symbol) { alert("Token 和 Symbol 不能为空"); return; }
   const rewardMode = document.getElementById("editRewardMode").value;
   const topVal = parseInt(document.getElementById("editTop").value, 10);
-  const body = { market, token, symbol, name: name || undefined, rewardToken: rewardToken || undefined, rewardMode, activityStart, activityEnd, top: topVal > 0 ? topVal : undefined };
+  const leaderboardType = document.getElementById("editLeaderboardType").value || "USER";
+  const body = { market, token, symbol, leaderboardType, name: name || undefined, rewardToken: rewardToken || undefined, rewardMode, activityStart, activityEnd, top: topVal > 0 ? topVal : undefined };
   if (rewardMode === "rank" || rewardMode === "rank_last_volume") {
     const rewardTiers = [];
     document.querySelectorAll("#editTierRows .tier-row").forEach(row => {

@@ -78,6 +78,12 @@ def parse_args() -> argparse.Namespace:
         "--page-size", type=int, default=DEFAULT_PAGE_SIZE, help="分页大小，默认 100"
     )
     parser.add_argument(
+        "--leaderboard-type",
+        default="USER",
+        choices=("USER", "USER_PARTICIPATION_GROUP", "USER_IN_PARTICIPATION_GROUP"),
+        help="排行榜类型，默认 USER（个人榜）",
+    )
+    parser.add_argument(
         "--output-root",
         default="..",
         help="输出根目录，默认 ..，会写入 ../bill 或 ../aig 这种单层目录",
@@ -738,10 +744,11 @@ def fetch_page(
     referer: str,
     proxy: str | None,
     timeout: float,
+    leaderboard_type: str = "USER",
 ) -> dict[str, Any]:
     payload = {
         "resourceId": resource_id,
-        "leaderboardType": "USER",
+        "leaderboardType": leaderboard_type,
         "pageIndex": page_index,
         "pageSize": page_size,
     }
@@ -774,6 +781,7 @@ def choose_leaderboard_resource_id(
     proxy: str | None,
     timeout: float,
     quiet: bool,
+    leaderboard_type: str = "USER",
 ) -> tuple[int, dict[str, Any], list[dict[str, Any]]]:
     if not candidates:
         raise ScriptError("没有发现候选 resourceId。")
@@ -789,6 +797,7 @@ def choose_leaderboard_resource_id(
             referer=referer,
             proxy=proxy,
             timeout=timeout,
+            leaderboard_type=leaderboard_type,
         )
         rows = rows_from_payload(payload)
         meta = meta_from_payload(payload)
@@ -811,6 +820,7 @@ def fetch_top_rows(
     timeout: float,
     quiet: bool,
     skip_if_updated: str | None = None,
+    leaderboard_type: str = "USER",
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str | None]:
     session = requests.Session()
     rows: list[dict[str, Any]] = []
@@ -825,6 +835,7 @@ def fetch_top_rows(
             referer=referer,
             proxy=proxy,
             timeout=timeout,
+            leaderboard_type=leaderboard_type,
         )
         if page_index == 1:
             meta = meta_from_payload(payload)
@@ -1130,6 +1141,7 @@ def main() -> int:
             proxy=proxy,
             timeout=args.timeout,
             quiet=args.quiet,
+            leaderboard_type=args.leaderboard_type,
         )
 
         rows, meta, skip_reason = fetch_top_rows(
@@ -1141,6 +1153,7 @@ def main() -> int:
             timeout=args.timeout,
             quiet=args.quiet,
             skip_if_updated=args.last_updated,
+            leaderboard_type=args.leaderboard_type,
         )
         if skip_reason:
             summaries.append(
