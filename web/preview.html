@@ -2223,8 +2223,10 @@ function setCountdown(text, urgent) {
     deltaSymbolInput.addEventListener("keydown", (e) => { if (e.key === "Enter") loadDeltaAnalysis(); });
     renderRewardPanel(preview, allRows);
 
-    // --- Realtime prize leaderboard (tournament parent only) ---
-    if (preview.sprintJobIds && !preview.parentJobId) {
+    // --- Realtime prize leaderboard（仅 SPOT 且有轮次子任务的父任务）---
+    const _isSpotPrize = (preview.market || "").toLowerCase() === "spot";
+    const _hasSprintKids = !!(preview.sprintJobIds && Object.keys(preview.sprintJobIds).length);
+    if (_isSpotPrize && _hasSprintKids && !preview.parentJobId) {
       initPrizeBoard(jobId);
     }
 
