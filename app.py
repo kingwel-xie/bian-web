@@ -49,6 +49,19 @@ KNOWN_SYMBOLS = {
 MARK_RANKS = (20, 50, 200)
 LIVE_RANKS = tuple(sorted({*range(10, 201, 10), 35}))
 BJ = timezone(timedelta(hours=8))
+
+
+def parse_bj_time(value: Any) -> datetime | None:
+    """Parse activity timestamps in either 'YYYY-MM-DD HH:MM' or '...:SS' form."""
+    text = str(value or "").strip().replace("T", " ")
+    if not text:
+        return None
+    try:
+        if len(text) >= 19:
+            return datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=BJ)
+        return datetime.strptime(text[:16], "%Y-%m-%d %H:%M").replace(tzinfo=BJ)
+    except (TypeError, ValueError):
+        return None
 FAPI_KLINES = "https://fapi.binance.com/fapi/v1/klines"
 SPOT_KLINES = "https://api.binance.com/api/v3/klines"
 FSTREAM_WS = "wss://fstream.binance.com/ws"
@@ -2914,25 +2927,22 @@ def api_jobs() -> Response:
             end_str = (job.get("payload") or {}).get("activityEnd", "") or ""
             if not end_str:
                 return True
-            try:
-                return datetime.strptime(end_str, "%Y-%m-%d %H:%M").replace(tzinfo=BJ) > cutoff
-            except ValueError:
-                return True
+            end_dt = parse_bj_time(end_str)
+            return end_dt is None or end_dt > cutoff
         all_jobs = [j for j in all_jobs if is_active(j)]
 
     def sort_key(job):
         end_str = (job.get("payload") or {}).get("activityEnd", "") or ""
         if not end_str:
             return (1, "", "")
-        try:
-            end_dt = datetime.strptime(end_str, "%Y-%m-%d %H:%M").replace(tzinfo=BJ)
-            ts = end_dt.timestamp()
-            now_bj = datetime.now(timezone.utc).astimezone(BJ)
-            if end_dt + timedelta(hours=12) < now_bj:
-                return (2, -ts, "")
-            return (0, ts, "")
-        except ValueError:
+        end_dt = parse_bj_time(end_str)
+        if end_dt is None:
             return (1, end_str, "")
+        ts = end_dt.timestamp()
+        now_bj = datetime.now(timezone.utc).astimezone(BJ)
+        if end_dt + timedelta(hours=12) < now_bj:
+            return (2, -ts, "")
+        return (0, ts, "")
 
     kept_ids = {j.get("id") for j in all_jobs}
     for j in full_jobs:
@@ -3046,9 +3056,8 @@ def get_token_price(reward_token: str, activity_end: str) -> float | None:
     token = reward_token.strip().upper()
     if token in ("USDT", "USDC"):
         return 1.0
-    try:
-        dt = datetime.strptime(activity_end, "%Y-%m-%d %H:%M").replace(tzinfo=BJ)
-    except (ValueError, OSError):
+    dt = parse_bj_time(activity_end)
+    if dt is None:
         return None
     now_bj = datetime.now(timezone.utc).astimezone(BJ)
     cache_key = (token, str(activity_end).strip())
@@ -3282,11 +3291,9 @@ def api_analysis() -> Response:
         # Determine if activity is still active (no grace window: ended → closing price)
         is_active = False
         if activity_end:
-            try:
-                end_dt = datetime.strptime(activity_end, "%Y-%m-%d %H:%M").replace(tzinfo=BJ)
+            end_dt = parse_bj_time(activity_end)
+            if end_dt is not None:
                 is_active = end_dt > datetime.now(timezone.utc).astimezone(BJ)
-            except (ValueError, OSError):
-                pass
         if is_active:
             # Active jobs: always fetch live price
             price = get_token_price(reward_token, activity_end)
@@ -3355,15 +3362,14 @@ def api_analysis() -> Response:
         end_str = (j.get("activityEnd") or "").strip()
         if not end_str:
             return (1, "", "")
-        try:
-            end_dt = datetime.strptime(end_str, "%Y-%m-%d %H:%M").replace(tzinfo=BJ)
-            ts = end_dt.timestamp()
-            now_bj = datetime.now(timezone.utc).astimezone(BJ)
-            if end_dt + timedelta(hours=12) < now_bj:
-                return (2, -ts, "")
-            return (0, ts, "")
-        except ValueError:
+        end_dt = parse_bj_time(end_str)
+        if end_dt is None:
             return (1, end_str, "")
+        ts = end_dt.timestamp()
+        now_bj = datetime.now(timezone.utc).astimezone(BJ)
+        if end_dt + timedelta(hours=12) < now_bj:
+            return (2, -ts, "")
+        return (0, ts, "")
 
     results.sort(key=sort_key)
 
@@ -3404,9 +3410,8 @@ def api_completed_growth() -> Response:
             activity_end_str = (payload.get("activityEnd") or "").strip()
             if not activity_end_str:
                 continue
-            try:
-                end_dt = datetime.strptime(activity_end_str, "%Y-%m-%d %H:%M").replace(tzinfo=BJ)
-            except ValueError:
+            end_dt = parse_bj_time(activity_end_str)
+            if end_dt is None:
                 continue
 
             t_minus_2h = end_dt - timedelta(hours=2)
@@ -4422,11 +4427,9 @@ def api_job_preview(job_id: str) -> Response:
             p_price = get_token_price(p_reward_token, p_activity_end)
             p_is_live = False
             if p_activity_end:
-                try:
-                    p_end_dt = datetime.strptime(p_activity_end, "%Y-%m-%d %H:%M").replace(tzinfo=BJ)
+                p_end_dt = parse_bj_time(p_activity_end)
+                if p_end_dt is not None:
                     p_is_live = p_end_dt > datetime.now(timezone.utc).astimezone(BJ)
-                except (ValueError, OSError):
-                    pass
             return jsonify({
                 "error": None,
                 "noData": True,
@@ -4526,11 +4529,9 @@ def api_job_preview(job_id: str) -> Response:
         preview["rewardPriceUsd"] = price
         p_is_live = False
         if p_activity_end:
-            try:
-                p_end_dt = datetime.strptime(p_activity_end, "%Y-%m-%d %H:%M").replace(tzinfo=BJ)
+            p_end_dt = parse_bj_time(p_activity_end)
+            if p_end_dt is not None:
                 p_is_live = p_end_dt > datetime.now(timezone.utc).astimezone(BJ)
-            except (ValueError, OSError):
-                pass
         preview["rewardPriceIsLive"] = p_is_live
         if not p_is_live and price is not None and price != job.get("rewardPriceUsd"):
             job["rewardPriceUsd"] = price
