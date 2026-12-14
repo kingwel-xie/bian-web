@@ -3689,12 +3689,22 @@ def api_update_job_params(job_id: str) -> Response:
                         pass
                 else:
                     p.pop("eligibleUsers", None)
+                is_sprint_child = bool(p.get("parentJobId") and p.get("sprintIndex"))
                 for k in ("activityStart", "activityEnd"):
                     v = body.get(k)
                     if v:
                         p[k] = str(v)
-                    else:
+                    elif not is_sprint_child:
                         p.pop(k, None)
+                if is_sprint_child and (not p.get("activityStart") or not p.get("activityEnd")):
+                    parent = next((q for q in jobs if q.get("id") == p.get("parentJobId")), None)
+                    window = _sprint_parent_window((parent or {}).get("payload") or {}, p.get("sprintIndex"))
+                    if window:
+                        start, end = window
+                        if start and not p.get("activityStart"):
+                            p["activityStart"] = start
+                        if end and not p.get("activityEnd"):
+                            p["activityEnd"] = end
                 top = body.get("top")
                 if top is not None:
                     try:
@@ -3703,6 +3713,18 @@ def api_update_job_params(job_id: str) -> Response:
                         pass
                 else:
                     p.pop("top", None)
+                # 父任务轮次时间变更后，同步到已有轮次子任务
+                if not p.get("parentJobId"):
+                    for child in jobs:
+                        cp = child.get("payload") or {}
+                        if cp.get("parentJobId") == job_id and cp.get("sprintIndex"):
+                            window = _sprint_parent_window(p, cp.get("sprintIndex"))
+                            if window:
+                                c_start, c_end = window
+                                if c_start:
+                                    cp["activityStart"] = c_start
+                                if c_end:
+                                    cp["activityEnd"] = c_end
                 job["updatedAt"] = datetime.now(timezone.utc).isoformat()
                 save_jobs(jobs)
                 return jsonify({"job": job})
@@ -3717,6 +3739,43 @@ def _parse_sprint_dt(v: str) -> datetime | None:
         except ValueError:
             continue
     return None
+
+
+def _sprint_parent_window(parent_payload: dict[str, Any], sprint_index: Any) -> tuple[str, str] | None:
+    try:
+        si = int(sprint_index)
+    except (TypeError, ValueError):
+        return None
+    if si not in (1, 2):
+        return None
+    start = str((parent_payload or {}).get(f"sprint{si}Start") or "").strip()
+    end = str((parent_payload or {}).get(f"sprint{si}End") or "").strip()
+    return (start, end) if (start or end) else None
+
+
+def backfill_sprint_child_times(jobs: list[dict[str, Any]]) -> bool:
+    """Fill missing sprint child activity windows from their parent task."""
+    by_id = {j.get("id"): j for j in jobs}
+    changed = False
+    for job in jobs:
+        p = job.get("payload") or {}
+        pid = p.get("parentJobId")
+        if not pid:
+            continue
+        if p.get("activityStart") and p.get("activityEnd"):
+            continue
+        parent = by_id.get(pid)
+        window = _sprint_parent_window((parent or {}).get("payload") or {}, p.get("sprintIndex"))
+        if not window:
+            continue
+        start, end = window
+        if start and not p.get("activityStart"):
+            p["activityStart"] = start
+            changed = True
+        if end and not p.get("activityEnd"):
+            p["activityEnd"] = end
+            changed = True
+    return changed
 
 
 @app.post("/api/jobs/sprints")
@@ -3852,6 +3911,7 @@ def api_create_sprint_jobs() -> Response:
                     if snapshot.get("rewardToken") and pj.get("rewardToken") != snapshot["rewardToken"]:
                         pj["rewardToken"] = snapshot["rewardToken"]
                     j["updatedAt"] = datetime.now(timezone.utc).isoformat()
+            backfill_sprint_child_times(jobs)
             save_jobs(jobs)
     return jsonify({"jobs": created, "errors": errors})
 
@@ -4398,6 +4458,16 @@ def api_job_preview(job_id: str) -> Response:
         if parent_token:
             payload = dict(payload)
             payload["rewardToken"] = parent_token
+    if payload.get("parentJobId") and (not payload.get("activityStart") or not payload.get("activityEnd")):
+        parent_job = next((j for j in jobs if j.get("id") == payload.get("parentJobId")), None)
+        window = _sprint_parent_window((parent_job or {}).get("payload") or {}, payload.get("sprintIndex"))
+        if window:
+            payload = dict(payload)
+            start, end = window
+            if start and not payload.get("activityStart"):
+                payload["activityStart"] = start
+            if end and not payload.get("activityEnd"):
+                payload["activityEnd"] = end
 
     snapshots = job.get("snapshots") or []
     snapshot_ts = request.args.get("snapshot", "").strip()
@@ -6447,6 +6517,8 @@ def main() -> None:
         if p and isinstance(p.get("symbol"), str):
             p["symbol"] = [p["symbol"]]
             changed = True
+    if backfill_sprint_child_times(jobs):
+        changed = True
     if changed:
         save_jobs(jobs)
     threading.Thread(target=scheduler_loop, daemon=True).start()
